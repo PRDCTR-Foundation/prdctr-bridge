@@ -15,6 +15,7 @@
     "deploy:bridge:mainnet": "cross-env BRIDGE_ENV=mainnet npx hardhat run deploy/deploy-bridge.js --network mainnet",
     "deploy:bridge:testnet": "cross-env BRIDGE_ENV=testnet npx hardhat run deploy/deploy-bridge.js --network sepolia",
     "deploy:bridge-implementation:mainnet": "cross-env BRIDGE_ENV=mainnet npx hardhat run deploy/deploy-bridge-implementation.js --network mainnet",
+    "deploy:bridge-key-rotation:mainnet": "cross-env BRIDGE_ENV=mainnet npx hardhat run deploy/deploy-bridge-key-rotation.js --network mainnet",
     "deploy:bridge-implementation:testnet": "cross-env BRIDGE_ENV=testnet npx hardhat run deploy/deploy-bridge-implementation.js --network sepolia",
     "deploy:test-bridge:dev": "cross-env BRIDGE_ENV=dev npx hardhat run deploy/deploy-test-bridge.js --network sepolia",
     "deploy:test-bridge:testnet": "cross-env BRIDGE_ENV=testnet npx hardhat run deploy/deploy-test-bridge.js --network sepolia",

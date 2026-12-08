@@ -226,6 +226,25 @@ Before any upgrade, confirm:
 
 The proxy owner performs the upgrade separately, for example through `upgradeToAndCall`.
 
+## Temporary: author T2 key rotation
+
+`PRDCTRBridgeKeyRotation` is a temporary mainnet implementation for correcting an author's T2 public key that was registered with the wrong value. It inherits `PRDCTRBridge` unchanged, adds no storage, and adds one owner-only function:
+
+- `rotateAuthorT2Key(oldT2PubKey, newT2PubKey)` sets `idToT2PubKey[id]` and `t2PubKeyToId[newT2PubKey]`, deletes `t2PubKeyToId[oldT2PubKey]` and emits `LogAuthorT2KeyRotated(id, oldT2PubKey, newT2PubKey)`. It works for current and removed authors. It rejects a zero new key, an unregistered old key and a new key registered to any author, past or present.
+
+```bash
+BRIDGE_ADDRESS=<proxy> OLD_T2_PUB_KEY=<0x..> NEW_T2_PUB_KEY=<0x..> npm run deploy:bridge-key-rotation:mainnet
+```
+
+The script checks both keys and the implementation's constructor values against the live bridge, deploys and verifies the implementation, and prints two owner transactions without sending them:
+
+1. `upgradeToAndCall(rotationImplementation, rotateAuthorT2Key(old, new))` upgrades and rotates in one transaction.
+2. `upgradeToAndCall(currentImplementation, 0x)` restores the production implementation. The rotated key stays in storage.
+
+All other bridge functions behave identically between the two transactions. Before rotating, update the key on PRDCTR Network and make sure no `addAuthor` or `removeAuthor` for the author is pending: once rotated, `removeAuthor` must use the new key. Test networks use `resetAuthors` instead.
+
+Remove `contracts/PRDCTRBridgeKeyRotation.sol`, `deploy/deploy-bridge-key-rotation.js`, `test/unit/keyRotation.test.js`, the npm script and this section once the rotation is complete.
+
 ## Relayer gas calibration
 
 The mainnet-fork script deploys a fresh bridge against live mainnet dependencies and measures standard and refund-triggering relayer calls across fresh and existing account scenarios:
