@@ -23,9 +23,23 @@ describe('PRDCTRBridgeKeyRotation (temporary T2 key rotation)', function () {
     return ethers.getAddress(ethers.dataSlice(raw, 12));
   }
 
-  async function upgradeAndRotate(oldKey, newKey) {
-    const data = rotationImpl.interface.encodeFunctionData('rotateAuthorT2Key', [oldKey, newKey]);
+  async function idOf(author) {
+    return bridge.t1AddressToId(author.t1Address);
+  }
+
+  async function upgradeAndRotate(oldKeys, newKeys) {
+    const data = rotationImpl.interface.encodeFunctionData('rotateAuthorT2Keys', [oldKeys, newKeys]);
     return bridge.upgradeToAndCall(rotationImpl.target, data);
+  }
+
+  async function upgradeAndRotateOne(author, newKey) {
+    return upgradeAndRotate([author.t2PubKey], [newKey]);
+  }
+
+  async function expectKey(author, key) {
+    const id = await idOf(author);
+    expect(await bridge.idToT2PubKey(id)).to.equal(key);
+    expect(await bridge.t2PubKeyToId(key)).to.equal(id);
   }
 
   async function removeAuthor(author, t2PubKey) {
@@ -73,7 +87,7 @@ describe('PRDCTRBridgeKeyRotation (temporary T2 key rotation)', function () {
       const isActiveBefore = await bridge.authorIsActive(id);
       const newKey = randomBytes32();
 
-      await expect(upgradeAndRotate(target.t2PubKey, newKey)).to.emit(rotationBridge, 'LogAuthorT2KeyRotated').withArgs(id, target.t2PubKey, newKey);
+      await expect(upgradeAndRotateOne(target, newKey)).to.emit(rotationBridge, 'LogAuthorT2KeyRotated').withArgs(id, target.t2PubKey, newKey);
 
       expect(await getImplementation()).to.equal(rotationImpl.target);
       expect(await bridge.idToT2PubKey(id)).to.equal(newKey);
@@ -86,12 +100,65 @@ describe('PRDCTRBridgeKeyRotation (temporary T2 key rotation)', function () {
       expect(await bridge.numActiveAuthors()).to.equal(numActiveBefore);
     });
 
+    it('rotates several authors in one transaction', async () => {
+      const rotated = [authors[1], authors[3], authors[5]];
+      const ids = await Promise.all(rotated.map(idOf));
+      const newKeys = rotated.map(() => randomBytes32());
+
+      const tx = upgradeAndRotate(
+        rotated.map(a => a.t2PubKey),
+        newKeys
+      );
+      for (let i = 0; i < rotated.length; i++) {
+        await expect(tx).to.emit(rotationBridge, 'LogAuthorT2KeyRotated').withArgs(ids[i], rotated[i].t2PubKey, newKeys[i]);
+      }
+
+      for (let i = 0; i < rotated.length; i++) {
+        await expectKey(rotated[i], newKeys[i]);
+        expect(await bridge.t2PubKeyToId(rotated[i].t2PubKey)).to.equal(0n);
+      }
+      // Authors outside the batch are untouched.
+      await expectKey(authors[2], authors[2].t2PubKey);
+      await expectKey(authors[4], authors[4].t2PubKey);
+    });
+
+    it('swaps keys between two authors in one batch', async () => {
+      const [a, b] = [authors[1], authors[5]];
+      await upgradeAndRotate([a.t2PubKey, b.t2PubKey], [b.t2PubKey, a.t2PubKey]);
+
+      await expectKey(a, b.t2PubKey);
+      await expectKey(b, a.t2PubKey);
+    });
+
+    it("moves one author's old key to another author in the same batch", async () => {
+      const [a, b] = [authors[1], authors[5]];
+      const newKeyForA = randomBytes32();
+      await upgradeAndRotate([a.t2PubKey, b.t2PubKey], [newKeyForA, a.t2PubKey]);
+
+      await expectKey(a, newKeyForA);
+      await expectKey(b, a.t2PubKey);
+      expect(await bridge.t2PubKeyToId(b.t2PubKey)).to.equal(0n);
+    });
+
+    it('pairs keys by index regardless of author order', async () => {
+      const rotated = [authors[5], authors[1], authors[3]];
+      const newKeys = rotated.map(() => randomBytes32());
+      await upgradeAndRotate(
+        rotated.map(a => a.t2PubKey),
+        newKeys
+      );
+
+      for (let i = 0; i < rotated.length; i++) {
+        await expectKey(rotated[i], newKeys[i]);
+      }
+    });
+
     it('rotates a removed author, who can then only be re-added with the new key', async () => {
       await removeAuthor(target, target.t2PubKey);
       const id = await bridge.t1AddressToId(target.t1Address);
       const newKey = randomBytes32();
 
-      await upgradeAndRotate(target.t2PubKey, newKey);
+      await upgradeAndRotateOne(target, newKey);
       expect(await bridge.isAuthor(id)).to.equal(false);
 
       await expect(addAuthor(target, target.t2PubKey)).to.be.revertedWithCustomError(bridge, 'CannotChangeT2Key').withArgs(newKey);
@@ -102,7 +169,7 @@ describe('PRDCTRBridgeKeyRotation (temporary T2 key rotation)', function () {
 
     it('requires the new key for removeAuthor after rotation', async () => {
       const newKey = randomBytes32();
-      await upgradeAndRotate(target.t2PubKey, newKey);
+      await upgradeAndRotateOne(target, newKey);
 
       await expect(removeAuthor(target, target.t2PubKey)).to.be.revertedWithCustomError(bridge, 'NotAnAuthor');
       await expect(removeAuthor(target, newKey)).to.emit(bridge, 'LogAuthorRemoved');
@@ -111,7 +178,7 @@ describe('PRDCTRBridgeKeyRotation (temporary T2 key rotation)', function () {
 
     it('frees the old key for registration by another author', async () => {
       const oldKey = target.t2PubKey;
-      await upgradeAndRotate(oldKey, randomBytes32());
+      await upgradeAndRotateOne(target, randomBytes32());
 
       await expect(addAuthor(prospectiveAuthor, oldKey)).to.emit(bridge, 'LogAuthorAdded');
       expect(await bridge.t2PubKeyToId(oldKey)).to.equal(await bridge.t1AddressToId(prospectiveAuthor.t1Address));
@@ -119,7 +186,7 @@ describe('PRDCTRBridgeKeyRotation (temporary T2 key rotation)', function () {
 
     it('keeps the rotated author counting towards quorum', async () => {
       // authors[2] is one of the getConfirmations signers.
-      await upgradeAndRotate(authors[2].t2PubKey, randomBytes32());
+      await upgradeAndRotateOne(authors[2], randomBytes32());
 
       const rootHash = randomBytes32();
       const expiry = await getValidExpiry();
@@ -137,41 +204,80 @@ describe('PRDCTRBridgeKeyRotation (temporary T2 key rotation)', function () {
     });
 
     it('rejects a non-owner', async () => {
-      await expect(rotationBridge.connect(otherAccount).rotateAuthorT2Key(target.t2PubKey, randomBytes32())).to.be.revertedWithCustomError(
+      await expect(rotationBridge.connect(otherAccount).rotateAuthorT2Keys([target.t2PubKey], [randomBytes32()])).to.be.revertedWithCustomError(
         rotationBridge,
         'OwnableUnauthorizedAccount'
       );
     });
 
-    it('rejects a zero new key', async () => {
-      await expect(rotationBridge.rotateAuthorT2Key(target.t2PubKey, ethers.ZeroHash)).to.be.revertedWithCustomError(rotationBridge, 'InvalidT2Key');
+    it('rejects an empty batch', async () => {
+      await expect(rotationBridge.rotateAuthorT2Keys([], [])).to.be.revertedWithCustomError(rotationBridge, 'MissingKeys');
+    });
+
+    it('rejects arrays of different lengths', async () => {
+      await expect(rotationBridge.rotateAuthorT2Keys([target.t2PubKey], [randomBytes32(), randomBytes32()])).to.be.revertedWithCustomError(rotationBridge, 'MissingKeys');
+      await expect(rotationBridge.rotateAuthorT2Keys([otherAuthor.t2PubKey, target.t2PubKey], [randomBytes32()])).to.be.revertedWithCustomError(rotationBridge, 'MissingKeys');
     });
 
     it('rejects an unknown old key', async () => {
-      await expect(rotationBridge.rotateAuthorT2Key(randomBytes32(), randomBytes32())).to.be.revertedWithCustomError(rotationBridge, 'NotAnAuthor');
+      await expect(rotationBridge.rotateAuthorT2Keys([randomBytes32()], [randomBytes32()])).to.be.revertedWithCustomError(rotationBridge, 'NotAnAuthor');
     });
 
-    it('rejects rotating to the same key', async () => {
-      await expect(rotationBridge.rotateAuthorT2Key(target.t2PubKey, target.t2PubKey)).to.be.revertedWithCustomError(rotationBridge, 'T2KeyInUse').withArgs(target.t2PubKey);
+    it('rejects a zero old key', async () => {
+      await expect(rotationBridge.rotateAuthorT2Keys([ethers.ZeroHash], [randomBytes32()])).to.be.revertedWithCustomError(rotationBridge, 'NotAnAuthor');
     });
 
-    it("rejects another current author's key", async () => {
-      await expect(rotationBridge.rotateAuthorT2Key(target.t2PubKey, otherAuthor.t2PubKey))
+    it('rejects the same old key twice', async () => {
+      await expect(rotationBridge.rotateAuthorT2Keys([target.t2PubKey, target.t2PubKey], [randomBytes32(), randomBytes32()])).to.be.revertedWithCustomError(
+        rotationBridge,
+        'NotAnAuthor'
+      );
+    });
+
+    it('rejects a zero new key', async () => {
+      await expect(rotationBridge.rotateAuthorT2Keys([target.t2PubKey], [ethers.ZeroHash])).to.be.revertedWithCustomError(rotationBridge, 'InvalidT2Key');
+    });
+
+    it('rejects rotating to the current key', async () => {
+      await expect(rotationBridge.rotateAuthorT2Keys([target.t2PubKey], [target.t2PubKey]))
+        .to.be.revertedWithCustomError(rotationBridge, 'T2KeyInUse')
+        .withArgs(target.t2PubKey);
+    });
+
+    it('rejects the same new key for two authors', async () => {
+      const key = randomBytes32();
+      await expect(rotationBridge.rotateAuthorT2Keys([otherAuthor.t2PubKey, target.t2PubKey], [key, key]))
+        .to.be.revertedWithCustomError(rotationBridge, 'T2KeyInUse')
+        .withArgs(key);
+    });
+
+    it('rejects the key of a current author outside the batch', async () => {
+      await expect(rotationBridge.rotateAuthorT2Keys([target.t2PubKey], [otherAuthor.t2PubKey]))
         .to.be.revertedWithCustomError(rotationBridge, 'T2KeyInUse')
         .withArgs(otherAuthor.t2PubKey);
     });
 
-    it("rejects a removed author's key", async () => {
+    it('rejects the key of a removed author outside the batch', async () => {
       await removeAuthor(otherAuthor, otherAuthor.t2PubKey);
-      await expect(rotationBridge.rotateAuthorT2Key(target.t2PubKey, otherAuthor.t2PubKey))
+      await expect(rotationBridge.rotateAuthorT2Keys([target.t2PubKey], [otherAuthor.t2PubKey]))
         .to.be.revertedWithCustomError(rotationBridge, 'T2KeyInUse')
         .withArgs(otherAuthor.t2PubKey);
+    });
+
+    it('reverts the whole batch when one entry is invalid', async () => {
+      await expect(rotationBridge.rotateAuthorT2Keys([authors[1].t2PubKey, target.t2PubKey], [randomBytes32(), ethers.ZeroHash])).to.be.revertedWithCustomError(
+        rotationBridge,
+        'InvalidT2Key'
+      );
+
+      await expectKey(authors[1], authors[1].t2PubKey);
+      await expectKey(target, target.t2PubKey);
     });
   });
 
   describe('bridge behaviour around the temporary implementation', function () {
     it('processes lifts while the temporary implementation is live', async () => {
-      await upgradeAndRotate(target.t2PubKey, randomBytes32());
+      await upgradeAndRotateOne(target, randomBytes32());
 
       const amount = 1_000n;
       const t2PubKey = randomBytes32();
@@ -189,9 +295,9 @@ describe('PRDCTRBridgeKeyRotation (temporary T2 key rotation)', function () {
       await token.approve(bridge.target, amount);
       await bridge.lift(token.target, randomBytes32(), amount);
 
-      const id = await bridge.t2PubKeyToId(target.t2PubKey);
+      const id = await idOf(target);
       const newKey = randomBytes32();
-      await upgradeAndRotate(target.t2PubKey, newKey);
+      await upgradeAndRotateOne(target, newKey);
 
       await bridge.upgradeToAndCall(originalImpl, '0x');
 
@@ -201,11 +307,11 @@ describe('PRDCTRBridgeKeyRotation (temporary T2 key rotation)', function () {
       expect(await bridge.t2PubKeyToId(newKey)).to.equal(id);
       expect(await bridge.t2PubKeyToId(target.t2PubKey)).to.equal(0n);
       expect(await token.balanceOf(bridge.target)).to.equal(amount);
-      await expect(rotationBridge.rotateAuthorT2Key(newKey, randomBytes32())).to.revert(ethers);
+      await expect(rotationBridge.rotateAuthorT2Keys([newKey], [randomBytes32()])).to.revert(ethers);
     });
 
     it('cannot change proxy state when called directly on the implementation', async () => {
-      await expect(rotationImpl.rotateAuthorT2Key(target.t2PubKey, randomBytes32())).to.be.revertedWithCustomError(rotationImpl, 'OwnableUnauthorizedAccount');
+      await expect(rotationImpl.rotateAuthorT2Keys([target.t2PubKey], [randomBytes32()])).to.be.revertedWithCustomError(rotationImpl, 'OwnableUnauthorizedAccount');
     });
   });
 });

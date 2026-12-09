@@ -4,12 +4,12 @@ pragma solidity 0.8.36;
 import './PRDCTRBridge.sol';
 
 /**
- * @dev TEMPORARY implementation. Remove once the affected author's T2 key has been rotated.
+ * @dev TEMPORARY implementation. Remove once the affected authors' T2 keys have been rotated.
  *
- * Inherits PRDCTRBridge unchanged and adds a single owner-only function to correct an author's T2 public key
- * that was registered with the wrong value. Intended use:
- *   1. upgradeToAndCall(this implementation, rotateAuthorT2Key(oldKey, newKey))  - upgrade and rotate atomically
- *   2. upgradeToAndCall(previous PRDCTRBridge implementation, '0x')              - restore the production code
+ * Inherits PRDCTRBridge unchanged and adds a single owner-only function to correct author T2 public keys
+ * that were registered with the wrong value. Intended use:
+ *   1. upgradeToAndCall(this implementation, rotateAuthorT2Keys(oldKeys, newKeys))  - upgrade and rotate atomically
+ *   2. upgradeToAndCall(previous PRDCTRBridge implementation, '0x')                 - restore the production code
  *
  * MUST NOT declare storage variables, so the proxy storage layout is identical to PRDCTRBridge and the upgrade back
  * is safe. Constructor arguments MUST match the live implementation, as they are baked into this bytecode.
@@ -28,25 +28,46 @@ contract PRDCTRBridgeKeyRotation is PRDCTRBridge {
   ) PRDCTRBridge(feed, pool, sanctions, prd, usdc, usdt, weth) {}
 
   /**
-   * @dev Replaces an author's T2 public key and releases the old key.
+   * @dev Replaces the T2 public keys of the given authors in one transaction and releases their old keys.
+   * oldT2PubKeys[i] is replaced by newT2PubKeys[i]; order is otherwise free.
    * Works for current and removed authors, so a removed author can later be re-added with the corrected key.
-   * Author id, T1 address, membership and active state are unchanged.
+   * Author ids, T1 addresses, membership and active state are unchanged. Reverts as a whole if any entry is invalid.
    *
-   * @param oldT2PubKey T2 public key currently registered for the author.
-   * @param newT2PubKey Replacement T2 public key. Must be non-zero and not registered to any author, past or present.
+   * All old keys in the batch are released before any new key is assigned, so keys can move between authors in the
+   * same batch (for example a swap). A new key still registered to an author outside the batch is rejected.
+   *
+   * @param oldT2PubKeys T2 public keys currently registered to the authors to rotate. Each must be registered and
+   * appear once.
+   * @param newT2PubKeys Replacement T2 public keys, matched by index. Each must be non-zero, differ from the key it
+   * replaces and be unique.
    */
-  function rotateAuthorT2Key(bytes32 oldT2PubKey, bytes32 newT2PubKey) external onlyOwner {
-    if (newT2PubKey == bytes32(0)) revert InvalidT2Key();
+  function rotateAuthorT2Keys(bytes32[] calldata oldT2PubKeys, bytes32[] calldata newT2PubKeys) external onlyOwner {
+    uint256 count = oldT2PubKeys.length;
+    if (count == 0 || count != newT2PubKeys.length) revert MissingKeys();
 
-    uint256 id = t2PubKeyToId[oldT2PubKey];
-    if (id == 0) revert NotAnAuthor();
-    // Also rejects newT2PubKey == oldT2PubKey.
-    if (t2PubKeyToId[newT2PubKey] != 0) revert T2KeyInUse(newT2PubKey);
+    uint256[] memory ids = new uint256[](count);
 
-    delete t2PubKeyToId[oldT2PubKey];
-    t2PubKeyToId[newT2PubKey] = id;
-    idToT2PubKey[id] = newT2PubKey;
+    for (uint256 i; i < count; ++i) {
+      bytes32 oldT2PubKey = oldT2PubKeys[i];
+      // Also rejects a zero key and an old key repeated in the batch, whose mapping an earlier entry has deleted.
+      uint256 id = t2PubKeyToId[oldT2PubKey];
+      if (id == 0) revert NotAnAuthor();
+      if (newT2PubKeys[i] == oldT2PubKey) revert T2KeyInUse(oldT2PubKey);
 
-    emit LogAuthorT2KeyRotated(id, oldT2PubKey, newT2PubKey);
+      ids[i] = id;
+      delete t2PubKeyToId[oldT2PubKey];
+    }
+
+    for (uint256 i; i < count; ++i) {
+      bytes32 newT2PubKey = newT2PubKeys[i];
+      if (newT2PubKey == bytes32(0)) revert InvalidT2Key();
+      if (t2PubKeyToId[newT2PubKey] != 0) revert T2KeyInUse(newT2PubKey);
+
+      uint256 id = ids[i];
+      t2PubKeyToId[newT2PubKey] = id;
+      idToT2PubKey[id] = newT2PubKey;
+
+      emit LogAuthorT2KeyRotated(id, oldT2PubKeys[i], newT2PubKey);
+    }
   }
 }

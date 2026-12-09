@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import hre, { network } from 'hardhat';
 import { assertAddress, checkEnvMatchesNetwork, getBridgeArgs, getEnv, getEnvConfig, printBalances, validateBridgeConfig, verifyContract } from './helper.js';
 
@@ -7,13 +8,40 @@ import { assertAddress, checkEnvMatchesNetwork, getBridgeArgs, getEnv, getEnvCon
 const IMPLEMENTATION_SLOT = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
 const IMMUTABLE_GETTERS = ['CHAINLINK_USDC_ETH_FEED', 'UNISWAP_V3_USDC_WETH_POOL', 'CHAINALYSIS_SANCTIONS', 'PRD', 'USDC', 'USDT', 'WETH'];
 const BYTES32_REGEX = /^0x[0-9a-fA-F]{64}$/;
+const ZERO_BYTES32_REGEX = /^0x0{64}$/;
 
-function readKey(name) {
-  const value = process.env[name];
-  if (!value || !BYTES32_REGEX.test(value) || /^0x0{64}$/.test(value)) {
-    throw new Error(`Missing or invalid ${name}. Expected a non-zero 0x-prefixed bytes32.`);
+// ROTATIONS_FILE: JSON array of { "oldT2PubKey": "0x<bytes32>", "newT2PubKey": "0x<bytes32>" }, applied in file order.
+async function readRotations() {
+  const path = process.env.ROTATIONS_FILE;
+  if (!path) throw new Error('Missing ROTATIONS_FILE.');
+
+  const rotations = JSON.parse(await readFile(path, 'utf8'));
+  if (!Array.isArray(rotations) || rotations.length === 0) throw new Error('ROTATIONS_FILE must contain a non-empty array.');
+
+  const parsed = rotations.map((entry, i) => {
+    for (const field of ['oldT2PubKey', 'newT2PubKey']) {
+      if (!BYTES32_REGEX.test(entry?.[field] ?? '') || ZERO_BYTES32_REGEX.test(entry[field])) {
+        throw new Error(`rotations[${i}].${field} must be a non-zero 0x-prefixed bytes32.`);
+      }
+    }
+    return { oldT2PubKey: entry.oldT2PubKey.toLowerCase(), newT2PubKey: entry.newT2PubKey.toLowerCase() };
+  });
+
+  for (const field of ['oldT2PubKey', 'newT2PubKey']) {
+    const keys = parsed.map(r => r[field]);
+    const duplicate = keys.find((key, i) => keys.indexOf(key) !== i);
+    if (duplicate) throw new Error(`Duplicate ${field} in ROTATIONS_FILE: ${duplicate}`);
   }
-  return value;
+
+  return parsed;
+}
+
+function describeRevert(iface, err) {
+  try {
+    const parsed = iface.parseError(err?.data);
+    if (parsed) return `${parsed.name}(${parsed.args.join(', ')})`;
+  } catch {}
+  return err?.shortMessage ?? String(err);
 }
 
 async function readImmutables(ethers, address) {
@@ -43,8 +71,9 @@ async function main() {
 
   const proxyAddress = process.env.BRIDGE_ADDRESS ?? getEnvConfig(env).bridge;
   assertAddress('BRIDGE_ADDRESS', proxyAddress);
-  const oldKey = readKey('OLD_T2_PUB_KEY');
-  const newKey = readKey('NEW_T2_PUB_KEY');
+  const rotations = await readRotations();
+  const oldKeys = rotations.map(r => r.oldT2PubKey);
+  const newKeys = rotations.map(r => r.newT2PubKey);
 
   const bridgeArgs = getBridgeArgs(env);
   const bridge = await ethers.getContractAt('PRDCTRBridge', proxyAddress);
@@ -52,10 +81,9 @@ async function main() {
 
   // Pre-flight checks against live state, before spending gas on deployment.
   assertSameAddresses('Config vs live implementation', await readImmutables(ethers, currentImplementation), bridgeArgs);
-  const authorId = await bridge.t2PubKeyToId(oldKey);
-  if (authorId === 0n) throw new Error(`OLD_T2_PUB_KEY ${oldKey} is not registered`);
-  const newKeyId = await bridge.t2PubKeyToId(newKey);
-  if (newKeyId !== 0n) throw new Error(`NEW_T2_PUB_KEY ${newKey} is already registered to author ${newKeyId}`);
+  const ids = await Promise.all(oldKeys.map(key => bridge.t2PubKeyToId(key)));
+  const unknownKeys = oldKeys.filter((_, i) => ids[i] === 0n);
+  if (unknownKeys.length > 0) throw new Error(`Old T2 keys not registered: ${unknownKeys.join(', ')}`);
   const bridgeOwner = await bridge.owner();
 
   const [deployer] = await ethers.getSigners();
@@ -67,8 +95,14 @@ async function main() {
   console.log(`Bridge proxy: ${proxyAddress}`);
   console.log(`Bridge owner: ${bridgeOwner}`);
   console.log(`Current implementation: ${currentImplementation}`);
-  console.log(`Author id: ${authorId} (T1 ${await bridge.idToT1Address(authorId)}, active: ${await bridge.authorIsActive(authorId)})`);
-  console.log(`Rotate T2 key: ${oldKey} -> ${newKey}`);
+  console.log(`\nRotations (${rotations.length}):`);
+  for (const [i, { oldT2PubKey, newT2PubKey }] of rotations.entries()) {
+    const id = ids[i];
+    const [t1Address, isAuthor, isActive] = await Promise.all([bridge.idToT1Address(id), bridge.isAuthor(id), bridge.authorIsActive(id)]);
+    console.log(`  id ${id}: T1 ${t1Address}, author: ${isAuthor}, active: ${isActive}`);
+    console.log(`    ${oldT2PubKey} -> ${newT2PubKey}`);
+  }
+  console.log('');
   console.log('Contract: PRDCTRBridgeKeyRotation');
   console.log('Deploying: implementation');
 
@@ -84,13 +118,21 @@ async function main() {
   const afterBalance = await ethers.provider.getBalance(deployer.address);
   printBalances(ethers, beforeBalance, afterBalance);
 
-  const rotateData = Rotation.interface.encodeFunctionData('rotateAuthorT2Key', [oldKey, newKey]);
+  const rotateData = Rotation.interface.encodeFunctionData('rotateAuthorT2Keys', [oldKeys, newKeys]);
   const upgradeAndRotateData = Rotation.interface.encodeFunctionData('upgradeToAndCall', [implementationAddress, rotateData]);
   const upgradeBackData = Rotation.interface.encodeFunctionData('upgradeToAndCall', [currentImplementation, '0x']);
 
+  // Simulate the owner's first transaction against live state; this applies every contract check to the batch.
+  try {
+    await ethers.provider.call({ from: bridgeOwner, to: proxyAddress, data: upgradeAndRotateData });
+  } catch (err) {
+    throw new Error(`Simulated upgrade-and-rotate reverted: ${describeRevert(Rotation.interface, err)}`);
+  }
+  console.log('Simulated upgrade-and-rotate as the owner: OK');
+
   console.log(`\nPRDCTRBridgeKeyRotation implementation: ${implementationAddress}`);
   console.log(`\nOwner transactions (send from ${bridgeOwner} to ${proxyAddress}, value 0):`);
-  console.log(`\n1. Upgrade and rotate: upgradeToAndCall(${implementationAddress}, rotateAuthorT2Key(${oldKey}, ${newKey}))`);
+  console.log(`\n1. Upgrade and rotate: upgradeToAndCall(${implementationAddress}, rotateAuthorT2Keys(oldKeys, newKeys))`);
   console.log(upgradeAndRotateData);
   console.log(`\n2. Upgrade back: upgradeToAndCall(${currentImplementation}, 0x)`);
   console.log(upgradeBackData);

@@ -228,20 +228,29 @@ The proxy owner performs the upgrade separately, for example through `upgradeToA
 
 ## Temporary: author T2 key rotation
 
-`PRDCTRBridgeKeyRotation` is a temporary mainnet implementation for correcting an author's T2 public key that was registered with the wrong value. It inherits `PRDCTRBridge` unchanged, adds no storage, and adds one owner-only function:
+`PRDCTRBridgeKeyRotation` is a temporary mainnet implementation for correcting author T2 public keys that were registered with the wrong value. It inherits `PRDCTRBridge` unchanged, adds no storage, and adds one owner-only function:
 
-- `rotateAuthorT2Key(oldT2PubKey, newT2PubKey)` sets `idToT2PubKey[id]` and `t2PubKeyToId[newT2PubKey]`, deletes `t2PubKeyToId[oldT2PubKey]` and emits `LogAuthorT2KeyRotated(id, oldT2PubKey, newT2PubKey)`. It works for current and removed authors. It rejects a zero new key, an unregistered old key and a new key registered to any author, past or present.
+- `rotateAuthorT2Keys(oldT2PubKeys, newT2PubKeys)` rotates every listed author in one transaction: `oldT2PubKeys[i]` is replaced by `newT2PubKeys[i]`, in any order. For each author it sets `idToT2PubKey[id]` and `t2PubKeyToId[newKey]`, deletes `t2PubKeyToId[oldKey]` and emits `LogAuthorT2KeyRotated(id, oldKey, newKey)`.
+- Each old key must be registered to an author, current or removed.
+- All old keys in the batch are released before new keys are assigned, so keys can move between authors in the batch, including swaps.
+- The batch reverts as a whole on an empty or mismatched input, an unregistered or repeated old key, a zero new key, a new key equal to the key it replaces, a duplicate new key, or a key registered to an author outside the batch.
 
-```bash
-BRIDGE_ADDRESS=<proxy> OLD_T2_PUB_KEY=<0x..> NEW_T2_PUB_KEY=<0x..> npm run deploy:bridge-key-rotation:mainnet
+Write the batch to a JSON file, then run the script:
+
+```json
+[{ "oldT2PubKey": "0x...", "newT2PubKey": "0x..." }]
 ```
 
-The script checks both keys and the implementation's constructor values against the live bridge, deploys and verifies the implementation, and prints two owner transactions without sending them:
+```bash
+BRIDGE_ADDRESS=<proxy> ROTATIONS_FILE=<path> npm run deploy:bridge-key-rotation:mainnet
+```
 
-1. `upgradeToAndCall(rotationImplementation, rotateAuthorT2Key(old, new))` upgrades and rotates in one transaction.
-2. `upgradeToAndCall(currentImplementation, 0x)` restores the production implementation. The rotated key stays in storage.
+The script keeps the file order, rejects duplicate keys, checks that every old key is registered and that the implementation's constructor values match the live bridge, and prints each author's id, T1 address, old and new key for review. It then deploys and verifies the implementation, simulates the owner's first transaction against live state, and prints two owner transactions without sending them:
 
-All other bridge functions behave identically between the two transactions. Before rotating, update the key on PRDCTR Network and make sure no `addAuthor` or `removeAuthor` for the author is pending: once rotated, `removeAuthor` must use the new key. Test networks use `resetAuthors` instead.
+1. `upgradeToAndCall(rotationImplementation, rotateAuthorT2Keys(oldKeys, newKeys))` upgrades and rotates in one transaction.
+2. `upgradeToAndCall(currentImplementation, 0x)` restores the production implementation. The rotated keys stay in storage.
+
+All other bridge functions behave identically between the two transactions. Before rotating, update the keys on PRDCTR Network and make sure no `addAuthor` or `removeAuthor` for the affected authors is pending: once rotated, `removeAuthor` must use the new key. Test networks use `resetAuthors` instead.
 
 Remove `contracts/PRDCTRBridgeKeyRotation.sol`, `deploy/deploy-bridge-key-rotation.js`, `test/unit/keyRotation.test.js`, the npm script and this section once the rotation is complete.
 
