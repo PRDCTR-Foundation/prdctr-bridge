@@ -314,4 +314,29 @@ describe('PRDCTRBridgeKeyRotation (temporary T2 key rotation)', function () {
       await expect(rotationImpl.rotateAuthorT2Keys([target.t2PubKey], [randomBytes32()])).to.be.revertedWithCustomError(rotationImpl, 'OwnableUnauthorizedAccount');
     });
   });
+
+  describe('TestPRDCTRBridge proxy (dev/testnet)', function () {
+    it('rotates and upgrades back with test-only storage and functions intact', async () => {
+      const { bridge: testBridge, feed, pool, sanctions, prd, usdc, usdt, weth } = await deployFixture({ numAuthors: 6, contractName: 'TestPRDCTRBridge' });
+      await testBridge.resetState(0, 0, []);
+      expect(await testBridge.resetNonce()).to.equal(1n);
+
+      const testImpl = ethers.getAddress(ethers.dataSlice(await ethers.provider.getStorage(testBridge.target, IMPLEMENTATION_SLOT), 12));
+      const Rotation = await ethers.getContractFactory('PRDCTRBridgeKeyRotation');
+      const impl = await Rotation.deploy(feed.target, pool.target, sanctions.target, prd.target, usdc.target, usdt.target, weth.target);
+      const id = await testBridge.t1AddressToId(target.t1Address);
+      const newKey = randomBytes32();
+
+      await testBridge.upgradeToAndCall(impl.target, Rotation.interface.encodeFunctionData('rotateAuthorT2Keys', [[target.t2PubKey], [newKey]]));
+      await testBridge.upgradeToAndCall(testImpl, '0x');
+
+      expect(await testBridge.idToT2PubKey(id)).to.equal(newKey);
+      expect(await testBridge.t2PubKeyToId(newKey)).to.equal(id);
+      expect(await testBridge.t2PubKeyToId(target.t2PubKey)).to.equal(0n);
+      expect(await testBridge.resetNonce()).to.equal(1n);
+      await expect(testBridge.resetState(0, 0, []))
+        .to.emit(testBridge, 'LogReset')
+        .withArgs(2);
+    });
+  });
 });
