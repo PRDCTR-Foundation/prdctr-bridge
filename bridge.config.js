@@ -13,27 +13,27 @@ const bridgeConfig = {
       {
         ethAddress: '0x041442A53751317182694cCF4DC9997D61E0f173',
         ethUncompressedPublicKey: '0x04be2ddaed0fbbf5c60577f7f65c50bdfd6f1ffc16c469278d40f0949d4aa9ef87c6053e8c4b047df549b8454f843451363218dbca9ed189a62cd66300b4654ffa',
-        t2PublicKey: '0x546b4559d91c7c28f96c186f836c0e40a762604817b15a376cfd20b9e9d18436'
+        t2PublicKey: '0x3ca91b9516ff1dcae051ff5435a3a3d14c7c2752b8f7572eeb06732dd14c1a6e'
       },
       {
         ethAddress: '0x8c350e49f2fbFe6Ac8058f85E0057eFf090D1559',
         ethUncompressedPublicKey: '0x04e0fa13fb03c30accc1944a86434f84fe183ed7355fc2240ff7d333b1e83ef711cdbcfcffd5b6185848887601167c0176fc335088e704261a9a1cc6e7978ccaac',
-        t2PublicKey: '0x4acdb77de3e60c034ff3015809934596ac52ec56fb634a4f1c6bec9db9e9940d'
+        t2PublicKey: '0xde5071a577a2bcc29fc127454417e9c6b8996fb02fe87bf3cddc32c8244e2150'
       },
       {
         ethAddress: '0x12fD6309bB10da94AE599D4b2640fDD4b9f04e9f',
         ethUncompressedPublicKey: '0x04a679e59b9b472e547c3eef5a9f4ad646cda937014939a298a001b82874107781d9cee9760e4f644c5e8b304d5a81c0010c69940d82850484aa50992bed8d2fb0',
-        t2PublicKey: '0x4ad9a47542c3516c789c65eafa8fab95fc096bfe62b5fa4ed2badaae322f5823'
+        t2PublicKey: '0x527048483fc7a9284dae652da089c8a5f1f6eb478d78a42c6fc2478fdb75c566'
       },
       {
         ethAddress: '0x51b78DfDF4Afd4566E76A84a7cA85861F9140439',
         ethUncompressedPublicKey: '0x044f10471a160990344bb83156a4d239574eff14bfba903a976eb4c85a7827d7d07b6d5f6f473803cd4ebfb265d3227b9ef77c1aa4744629f5ad06a7bd05678ed2',
-        t2PublicKey: '0x3c9ded6d4b011e97c5767d7017dd720417682387a8f2510a986acc4cb5902902'
+        t2PublicKey: '0x747545faa10461734b8c3573be27dfe1b41598df9a4f288d3dba8664f4048705'
       },
       {
         ethAddress: '0xbc3FD1b1c213D6EB62D2aacC828e3cFc1D424B0B',
         ethUncompressedPublicKey: '0x044b0297f8d8a434e4ce418c4705e27ba6ea75386a494dc78f1e951b5c5ee3226f58dee02a35f106511afa2bb653604a85590ce7343b71026edfe0cc49d7509fad',
-        t2PublicKey: '0xe65ba7f6f9f09e582e13f3e566eddff9fffaae7252ce4c4ffa5eeb28d3801d7b'
+        t2PublicKey: '0x2c00d6344fe21b09f4ef2299c3311531e64e7b341821382a9eb4029ba00daa76'
       }
     ]
   },
