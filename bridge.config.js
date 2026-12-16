@@ -39,7 +39,7 @@ const bridgeConfig = {
   },
   testnet: {
     owner: '0xeA2B5E2C6dc45C4266Fc45faaB2C26b1610C57D3',
-    bridge: '0x783F8dfc8a676fDBe410B7b4413898e1cFe1FB76',
+    bridge: '0x7A47CF8FA87Bd6C7733c9B25D24bfdb8CD8E2228',
     tok: '0x62669d7f92Fbfb7B1da1A2E8543b9629E9b04A62',
     feed: '0xA550f62cE06A2Cccf763FeBAc3e5f050E06425C1',
     pool: '0xA550f62cE06A2Cccf763FeBAc3e5f050E06425C1',
