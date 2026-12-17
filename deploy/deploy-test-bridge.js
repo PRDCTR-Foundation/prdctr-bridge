@@ -10,6 +10,7 @@ import {
   getEnv,
   isSetAddress,
   printBalances,
+  sendWithEstimatedGasAndFees,
   validateTestBridgeConfig,
   writeBridgeConfig,
   ZERO_ADDRESS
@@ -85,12 +86,13 @@ async function ensureBridge(hre, ethers, networkName, cfg) {
   return { ...bridge, deployed: true };
 }
 
-async function ensureBridgeIsAllowed(helper, bridgeAddress) {
+async function ensureBridgeIsAllowed(ethers, helper, bridgeAddress) {
   const helperBridgeAddress = await helper.contract.bridge();
 
   if (helperBridgeAddress === ZERO_ADDRESS) {
     console.log(`Calling helper.initBridge(${bridgeAddress})`);
-    const tx = await helper.contract.initBridge(bridgeAddress);
+    const unsignedTransaction = await helper.contract.initBridge.populateTransaction(bridgeAddress);
+    const tx = await sendWithEstimatedGasAndFees(ethers, helper.contract.runner, unsignedTransaction);
     await tx.wait();
 
     const updatedBridgeAddress = await helper.contract.bridge();
@@ -187,7 +189,7 @@ async function main() {
   const helper = await ensureHelper(hre, ethers, networkName, cfg);
   const bridge = await ensureBridge(hre, ethers, networkName, cfg);
 
-  await ensureBridgeIsAllowed(helper, bridge.proxyAddress);
+  await ensureBridgeIsAllowed(ethers, helper, bridge.proxyAddress);
   await writeBridgeConfig(updatedConfig);
 
   const afterBalance = await ethers.provider.getBalance(deployer.address);

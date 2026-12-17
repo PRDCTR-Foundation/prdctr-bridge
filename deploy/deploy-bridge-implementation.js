@@ -1,5 +1,5 @@
 import hre, { network } from 'hardhat';
-import { checkEnvMatchesNetwork, getBridgeArgs, getEnv, printBalances, validateBridgeConfig, verifyContract } from './helper.js';
+import { checkEnvMatchesNetwork, deployWithEstimatedGasAndFees, getBridgeArgs, getEnv, printBalances, validateBridgeConfig, verifyContract } from './helper.js';
 
 async function main() {
   const env = getEnv();
@@ -18,8 +18,8 @@ async function main() {
   console.log('Contract: PRDCTRBridge');
   console.log('Deploying: implementation');
 
-  const Bridge = await ethers.getContractFactory('PRDCTRBridge');
-  const implementation = await Bridge.deploy(...bridgeArgs);
+  const Bridge = await ethers.getContractFactory('PRDCTRBridge', deployer);
+  const implementation = await deployWithEstimatedGasAndFees(ethers, Bridge, bridgeArgs);
   await implementation.waitForDeployment();
   const implementationAddress = await implementation.getAddress();
 

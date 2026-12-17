@@ -293,14 +293,11 @@ function printBalances(ethers, beforeBalance, afterBalance) {
   console.log(`Cost:           ${ethers.formatEther(spent)} ETH`);
 }
 
-async function deployWithEstimatedGasAndFees(ethers, Contract, constructorArgs = []) {
-  const signer = Contract.runner;
-
+async function getEstimatedGasAndFeeOverrides(ethers, signer, unsignedTransaction) {
   if (!signer || typeof signer.estimateGas !== 'function') {
-    throw new Error('Contract factory is not connected to a signer');
+    throw new Error('Transaction requires a connected signer');
   }
 
-  const unsignedTransaction = await Contract.getDeployTransaction(...constructorArgs);
   const estimatedGas = await signer.estimateGas(unsignedTransaction);
   const gasLimit = (estimatedGas * (100n + GAS_LIMIT_BUFFER_PERCENT)) / 100n;
 
@@ -317,11 +314,11 @@ async function deployWithEstimatedGasAndFees(ethers, Contract, constructorArgs =
       gasPrice: feeData.gasPrice
     };
   } else {
-    throw new Error('Failed to retrieve deployment fee data');
+    throw new Error('Failed to retrieve transaction fee data');
   }
 
-  console.log(`Estimated deployment gas: ${estimatedGas}`);
-  console.log(`Deployment gas limit:    ${gasLimit}`);
+  console.log(`Estimated transaction gas: ${estimatedGas}`);
+  console.log(`Transaction gas limit:    ${gasLimit}`);
 
   if ('maxFeePerGas' in feeOverrides) {
     console.log(`Max fee:                 ${ethers.formatUnits(feeOverrides.maxFeePerGas, 'gwei')} gwei`);
@@ -330,10 +327,18 @@ async function deployWithEstimatedGasAndFees(ethers, Contract, constructorArgs =
     console.log(`Gas price:               ${ethers.formatUnits(feeOverrides.gasPrice, 'gwei')} gwei`);
   }
 
-  return Contract.deploy(...constructorArgs, {
-    gasLimit,
-    ...feeOverrides
-  });
+  return { gasLimit, ...feeOverrides };
+}
+
+async function deployWithEstimatedGasAndFees(ethers, Contract, constructorArgs = []) {
+  const unsignedTransaction = await Contract.getDeployTransaction(...constructorArgs);
+  const overrides = await getEstimatedGasAndFeeOverrides(ethers, Contract.runner, unsignedTransaction);
+  return Contract.deploy(...constructorArgs, overrides);
+}
+
+async function sendWithEstimatedGasAndFees(ethers, signer, unsignedTransaction) {
+  const overrides = await getEstimatedGasAndFeeOverrides(ethers, signer, unsignedTransaction);
+  return signer.sendTransaction({ ...unsignedTransaction, ...overrides });
 }
 
 async function deployVerifiedContract(hre, ethers, contractName, constructorArgs, label) {
@@ -437,6 +442,7 @@ export {
   deployTestERC20Permit,
   deployVerifiedContract,
   deployVerifiedProxy,
+  deployWithEstimatedGasAndFees,
   getBridgeArgs,
   getConfiguredTestBridgeHelper,
   getConfiguredTestBridgeHelperFromConfig,
@@ -447,6 +453,7 @@ export {
   getTestBridgeInitArgs,
   isSetAddress,
   printBalances,
+  sendWithEstimatedGasAndFees,
   validateBridgeConfig,
   validateInitConfig,
   validateTestBridgeConfig,
