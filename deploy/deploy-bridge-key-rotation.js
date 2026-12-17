@@ -1,6 +1,17 @@
 import hre, { network } from 'hardhat';
 import keyRotationConfig from '../key-rotation.config.js';
-import { assertAddress, checkEnvMatchesNetwork, getBridgeArgs, getEnv, getEnvConfig, printBalances, validateBridgeConfig, verifyContract } from './helper.js';
+import {
+  assertAddress,
+  checkEnvMatchesNetwork,
+  deployWithEstimatedGasAndFees,
+  getBridgeArgs,
+  getEnv,
+  getEnvConfig,
+  printBalances,
+  sendWithEstimatedGasAndFees,
+  validateBridgeConfig,
+  verifyContract
+} from './helper.js';
 
 // TEMPORARY: deploys PRDCTRBridgeKeyRotation for the rotations in key-rotation.config.js and prints the owner
 // transactions. With EXECUTE_ROTATION=true and the signer as bridge owner, it also sends and checks them.
@@ -127,8 +138,8 @@ async function main() {
   console.log('Contract: PRDCTRBridgeKeyRotation');
   console.log('Deploying: implementation');
 
-  const Rotation = await ethers.getContractFactory('PRDCTRBridgeKeyRotation');
-  const implementation = await Rotation.deploy(...bridgeArgs);
+  const Rotation = await ethers.getContractFactory('PRDCTRBridgeKeyRotation', deployer);
+  const implementation = await deployWithEstimatedGasAndFees(ethers, Rotation, bridgeArgs);
   await implementation.waitForDeployment();
   const implementationAddress = await implementation.getAddress();
 
@@ -157,11 +168,11 @@ async function main() {
 
   if (execute) {
     console.log('\nSending 1. Upgrade and rotate...');
-    await (await deployer.sendTransaction({ to: proxyAddress, data: upgradeAndRotateData })).wait();
+    await (await sendWithEstimatedGasAndFees(ethers, deployer, { to: proxyAddress, data: upgradeAndRotateData })).wait();
     await assertState(ethers, bridge, 'After upgrade and rotate', implementationAddress, rotations, ids);
 
     console.log('\nSending 2. Upgrade back...');
-    await (await deployer.sendTransaction({ to: proxyAddress, data: upgradeBackData })).wait();
+    await (await sendWithEstimatedGasAndFees(ethers, deployer, { to: proxyAddress, data: upgradeBackData })).wait();
     await assertState(ethers, bridge, 'After upgrade back', currentImplementation, rotations, ids);
   }
 
